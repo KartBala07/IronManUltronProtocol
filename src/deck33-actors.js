@@ -1,6 +1,7 @@
 import {polish} from './titanSurface.js'
 import * as T from 'three'
 import { model19 } from './assets19.js'
+import {makeRagdoll} from './ragdoll41.js'
 import { patrolKit } from './people21.js'
 
 const { sin, cos, abs, max, min } = Math
@@ -85,7 +86,7 @@ function uniform(type, variant, chest, head, legs, arms, proxy=false) {
   return g.setIndex(index)
 }
 
-export function deckActor(type,id) {
+export function deckActor(type,id,frame) {
   const robot=type==='robot', crew=type==='crew', bones=[]
   const height=robot?1.39:crew?.97:1.04
   function joint(parent,x,y,z) {
@@ -125,7 +126,9 @@ export function deckActor(type,id) {
   root.name='Meridian · '+type+' '+(id+1)
   root.add(body)
   const p=root.position
-  return {type,crew,robot,height,root,p,body,near,far,hips,chest,head,legs,arms,id,phase:id*1.72}
+  // The clips face +Z and the arms and legs are already ordered from -X.
+  const ragdoll=makeRagdoll({root,body,base:hips,chest,head,arms,legs,scale:height,frame})
+  return {ragdoll,type,crew,robot,height,root,p,body,near,far,hips,chest,head,legs,arms,id,phase:id*1.72}
 }
 
 export function pose(a,dt,time,panic,cheer) {

@@ -1,11 +1,17 @@
 // Active ragdoll for street opponents. Fifteen particles carry the momentum
 // of a hit. Springs toward the animated pose act as muscle tone: strong in a
 // fighter who will recover, fading in one who will not.
+//
+// Street rigs are written bone by bone. Any other skeleton sets `rig.base`,
+// the node carrying both pelvis and chest, and receives the difference
+// between the simulated and the animated pose instead. That needs no
+// particular bone axes. Side 0 is the one on the right of a rig seen from
+// the front. Such a rig calls release() before its clips run each frame.
 import {Box3,Matrix4,Quaternion,Vector3} from 'three'
 
 const {abs,ceil,exp,max,min,sqrt}=Math
 const smooth=(x,a,b)=>{x=min(1,max(0,(x-a)/(b-a)));return x*x*(3-2*x)}
-const GRAVITY=24.65
+const GRAVITY=24.65,UP=new Vector3(0,1,0)
 // Waist, neck, crown, then shoulder, elbow, hand, hip, knee, ankle per side.
 const WAIST=0,NECK=1,CROWN=2
 const side=i=>({S:3+i*6,E:4+i*6,F:5+i*6,H:6+i*6,K:7+i*6,A:8+i*6})
@@ -22,13 +28,15 @@ const apart=[[CROWN,WAIST,.64],[CROWN,L.S,.2],[CROWN,R.S,.2],[L.S,L.F,.2],[R.S,R
   [L.F,WAIST,.23],[R.F,WAIST,.23],[L.E,WAIST,.25],[R.E,WAIST,.25],[NECK,L.K,.4],[NECK,R.K,.4]]
 
 export function makeRagdoll(rig){
-  const {root,body,hips,chest,head,arms,legs,scale}=rig
+  const {root,body,chest,head,arms,legs,scale,base,frame,girth=1}=rig,hips=base??rig.hips
+  const crown=rig.crown??new Vector3(0,.19,0)
   const bones=[hips,chest,head,...arms.flatMap(a=>[a.arm,a.elbow]),...legs.flatMap(a=>[a.thigh,a.calf])]
   const make=()=>Array.from({length:COUNT},()=>new Vector3())
   const pos=make(),vel=make(),last=make(),pose=make()
   const rest=new Float32Array(rigid.length)
   const final=bones.map(()=>new Quaternion()),seat=new Vector3()
   const a=new Vector3(),b=new Vector3(),c=new Vector3(),m=new Matrix4()
+  const turn=new Quaternion(),frameAt=new Vector3()
   const bounds=new Box3(),drift=new Vector3(),travel=new Vector3(),anchorAt=new Vector3()
   const pelvisQ=new Quaternion(),chestQ=new Quaternion(),poseQ=new Quaternion()
   const worldQ=new Quaternion(),baseQ=new Quaternion(),swing=new Quaternion(),inverse=new Quaternion()
@@ -39,7 +47,7 @@ export function makeRagdoll(rig){
     root.updateMatrixWorld(true)
     pose[WAIST].setFromMatrixPosition(chest.matrixWorld)
     pose[NECK].setFromMatrixPosition(head.matrixWorld)
-    pose[CROWN].set(0,.19,0).applyMatrix4(head.matrixWorld)
+    pose[CROWN].copy(crown).applyMatrix4(head.matrixWorld)
     for(const [i,n] of [L,R].entries()){
       const {arm,elbow,fist}=arms[i],{thigh,calf,foot}=legs[i]
       for(const [slot,bone] of [[n.S,arm],[n.E,elbow],[n.F,fist],[n.H,thigh],[n.K,calf],[n.A,foot]])
@@ -57,14 +65,18 @@ export function makeRagdoll(rig){
   const pelvis=(p,out)=>basis(p,L.H,R.H,middle.addVectors(p[L.H],p[R.H]).multiplyScalar(.5),p[WAIST],out)
   const thorax=(p,out)=>basis(p,L.S,R.S,p[WAIST],p[NECK],out)
 
-  function start({velocity,push,power=5,point,duration=.6,fatal=false}){
+  function start({velocity,push,power=5,point,duration=.6,fatal=false,yaw=0}){
+    turn.setFromAxisAngle(UP,yaw)
     // A second hit keeps the current particles and adds its own momentum.
     if(!on){
       sample()
       for(let i=0;i<COUNT;i++){pos[i].copy(pose[i]);vel[i].copy(velocity)}
       for(const [i,[p,q]] of rigid.entries())rest[i]=pose[p].distanceTo(pose[q])
     }else if(frozen)return
-    if(!on){lift=rise=check=settled=0;anchorAt.copy(root.position)}
+    if(!on){
+      lift=rise=check=settled=0;anchorAt.setFromMatrixPosition(root.matrixWorld)
+      if(frame)frameAt.copy(frame.getWorldPosition(a))
+    }
     on=true;age=0;length=duration;dead=fatal;frozen=false
     for(let i=0;i<COUNT;i++){
       // The struck part leaves first. Links drag the rest behind it.
@@ -88,7 +100,7 @@ export function makeRagdoll(rig){
     // Knees fold back and elbows fold forward, relative to the torso.
     c.set(0,0,1).applyQuaternion(pelvisQ);hinge(L.H,L.K,L.A,1);hinge(R.H,R.K,R.A,1)
     c.set(0,0,1).applyQuaternion(chestQ);hinge(L.S,L.E,L.F,-1);hinge(R.S,R.E,R.F,-1)
-    for(let i=0;i<COUNT;i++)pos[i].y=max(pos[i].y,floor+radius[i]*scale)
+    for(let i=0;i<COUNT;i++)pos[i].y=max(pos[i].y,floor+radius[i]*scale*girth)
   }
   function hinge(top,mid,end,sign){
     b.addVectors(pos[top],pos[end]).multiplyScalar(.5).sub(pos[mid])
@@ -118,10 +130,10 @@ export function makeRagdoll(rig){
       const trunk=i<=NECK||i===L.S||i===R.S||i===L.H||i===R.H
       a.subVectors(pose[i],pos[i])
       if(dead){
-        if(i===WAIST){v.x+=a.x*anchor*h;v.z+=a.z*anchor*h;v.y+=75*a.y*h}
+        if(i===WAIST){a.subVectors(pose[i],anchorAt).applyQuaternion(turn).add(anchorAt).sub(pos[i]);v.x+=a.x*anchor*h;v.z+=a.z*anchor*h;v.y+=75*a.y*h}
         else if(trunk||i===CROWN){
           // Turn toward the direction of the fall while there is any fight left.
-          a.subVectors(pose[i],pose[WAIST]).add(pos[WAIST]).sub(pos[i])
+          a.subVectors(pose[i],pose[WAIST]).applyQuaternion(turn).add(pos[WAIST]).sub(pos[i])
           v.addScaledVector(a,steer*h);drift.addScaledVector(a,steer*h*mass[i])
         }
       }
@@ -141,7 +153,7 @@ export function makeRagdoll(rig){
     for(let n=0;n<8;n++)solve(floor)
     for(let i=0;i<COUNT;i++){
       const v=vel[i].subVectors(pos[i],last[i]).divideScalar(h)
-      if(pos[i].y<=floor+radius[i]*scale+.002){
+      if(pos[i].y<=floor+radius[i]*scale*girth+.002){
         const grip=exp(-(dead?13:5)*h)
         v.x*=grip;v.z*=grip;v.y=max(0,v.y)*.3
       }
@@ -201,10 +213,63 @@ export function makeRagdoll(rig){
     }
     if(sunk>0)hips.position.y+=sunk/scale
   }
+  // Turn a bone by a world-space rotation on top of its animated pose.
+  function turnBone(slot,delta,weight){
+    const bone=bones[slot]
+    bone.parent.getWorldQuaternion(inverse).invert()
+    final[slot].copy(inverse).multiply(delta).multiply(animated[slot])
+    bone.quaternion.slerp(final[slot],weight)
+    bone.updateWorldMatrix(false,false)
+  }
+  function turnLimb(slot,from,to,parent,out,weight){
+    a.subVectors(pose[to],pose[from]).normalize().applyQuaternion(parent)
+    b.subVectors(pos[to],pos[from]).normalize()
+    out.setFromUnitVectors(a,b).multiply(parent)
+    turnBone(slot,out,weight)
+  }
+  const animated=bones.map(()=>new Quaternion()),clip=bones.map(()=>new Quaternion()),clipAt=new Vector3()
+  const pelvisD=new Quaternion(),chestD=new Quaternion(),limbD=new Quaternion(),lowD=new Quaternion()
+  let posed=false
+  function release(){
+    if(!posed)return
+    posed=false;base.position.copy(clipAt)
+    for(const [i,bone] of bones.entries())bone.quaternion.copy(clip[i])
+  }
+  function keepClip(){
+    clipAt.copy(base.position);posed=true
+    for(const [i,bone] of bones.entries())clip[i].copy(bone.quaternion)
+  }
+  function moveBase(world){
+    base.position.copy(base.parent.worldToLocal(world))
+    base.updateWorldMatrix(false,false)
+  }
+  function transfer(weight){
+    for(const [i,bone] of bones.entries())bone.getWorldQuaternion(animated[i])
+    pelvis(pose,poseQ);pelvis(pos,pelvisQ);pelvisD.copy(pelvisQ).multiply(poseQ.invert())
+    thorax(pose,poseQ);thorax(pos,chestQ);chestD.copy(chestQ).multiply(poseQ.invert())
+    if(dead){
+      turnBone(0,pelvisD,1)
+      // The base may sit anywhere. Put the middle of the hips where it fell.
+      root.updateMatrixWorld(true)
+      a.setFromMatrixPosition(legs[0].thigh.matrixWorld);b.setFromMatrixPosition(legs[1].thigh.matrixWorld)
+      seat.addVectors(pos[L.H],pos[R.H]).sub(a).sub(b).multiplyScalar(.5)
+      moveBase(seat.add(a.setFromMatrixPosition(base.matrixWorld)))
+    }
+    // Someone who keeps fighting keeps their stance. The hit runs through
+    // the trunk, the head and the arms.
+    turnBone(1,chestD,dead?1:.4*weight)
+    turnLimb(2,NECK,CROWN,chestD,limbD,weight*(dead?1:.8))
+    for(const [i,n] of [L,R].entries()){
+      turnLimb(3+i*2,n.S,n.E,chestD,limbD,weight);turnLimb(4+i*2,n.E,n.F,limbD,lowD,weight)
+      if(!dead)continue
+      turnLimb(7+i*2,n.H,n.K,pelvisD,limbD,1);turnLimb(8+i*2,n.K,n.A,limbD,lowD,1)
+    }
+  }
   // Call after the clips have posed the rig. Overwrites that pose with the
   // simulated one, handing back to the clips as a fighter finds their feet.
   function update(dt,floor){
     if(!on)return
+    if(base)keepClip()
     if(frozen){
       hips.position.copy(seat)
       for(const [i,bone] of bones.entries())bone.quaternion.copy(final[i])
@@ -213,11 +278,18 @@ export function makeRagdoll(rig){
     age+=dt
     if(!dead&&age>=length){on=false;return}
     sample()
-    if(dt>0)travel.subVectors(root.position,anchorAt).divideScalar(dt).clampLength(0,60)
-    anchorAt.copy(root.position)
+    // A moving platform carries everyone lying on it.
+    if(frame){
+      drift.copy(frame.getWorldPosition(a)).sub(frameAt);frameAt.copy(a);anchorAt.add(drift)
+      for(let i=0;i<COUNT;i++)pos[i].add(drift)
+    }
+    a.setFromMatrixPosition(root.matrixWorld)
+    if(dt>0)travel.subVectors(a,anchorAt).divideScalar(dt).clampLength(0,60)
+    anchorAt.copy(a)
     const n=max(1,min(8,ceil(dt*120-.01)))
     if(dt>0)for(let i=0;i<n;i++)step(dt/n,floor)
-    write(dead?1:1-smooth(age,length*.5,length),floor)
+    const weight=dead?1:1-smooth(age,length*.5,length)
+    base?transfer(weight):write(weight,floor)
     const down=pos[WAIST].y-floor<.42*scale
     settled=down?settled+dt:0
     if(dead){
@@ -225,18 +297,21 @@ export function makeRagdoll(rig){
       // and all, on the street by measuring the skinned bounds.
       if(age>.42&&age>check){
         check=age+.07
-        hips.updateMatrixWorld(true);body.skeleton?.update();body.computeBoundingBox?.()
-        const low=body.boundingBox?bounds.copy(body.boundingBox).applyMatrix4(body.matrixWorld).min.y:floor
+        hips.updateMatrixWorld(true);body?.skeleton?.update();body?.computeBoundingBox?.()
+        const low=body?.boundingBox?bounds.copy(body.boundingBox).applyMatrix4(body.matrixWorld).min.y:floor+.009
         const need=floor+.009-low
         rise=down||need>0?need:0
       }
-      lift+=(rise-lift)*(1-exp(-dt*24));hips.position.y+=lift/scale
+      lift+=(rise-lift)*(1-exp(-dt*24))
+      if(base){a.setFromMatrixPosition(base.matrixWorld);a.y+=lift;moveBase(a)}
+      else hips.position.y+=lift/scale
       seat.copy(hips.position)
     }
     // Hold the resting pose in local space before the body is retired.
     if(dead&&(age>2.55||settled>.8&&age>1.9))frozen=true
   }
-  return {start,update,stop(){on=frozen=false},nodes:pos,
+  return {start,update,release,stop(){on=frozen=false},nodes:pos,
+    get fatal(){return on&&dead},
     get active(){return on},get resting(){return frozen},
     error(){let e=0;for(const [i,[p,q]] of rigid.entries())e=max(e,abs(pos[p].distanceTo(pos[q])/rest[i]-1));return e}}
 }

@@ -112,7 +112,7 @@ async function launch(){
  let brace=0,braceTimer=0,preload=0,lastGust=-20
  let winding=false,queuedShot=false,orbit=0,orbitHold=0,ramTargetCD=0
  let hoverView=0,camDist=5.3,offset=.8,wasBoost=false,diving=false
- let leaping=false,leapAge=0
+ let leaping=false,leapAge=0,resting=false
  let glideAge=2,glidePose=0,glideSide=1,glidePrep=0,rollPulse=false,scuff=0,rollView=0
  let landing=0,braking=0,lastSpeed=0,strafe=0,kneel=0,dropView=2,impactAge=2,flare=0,plantView=0
  let rupture=null,ruptureCD=0,stutter=0,sprint=0,gripTravel=0
@@ -131,7 +131,9 @@ async function launch(){
   knocked:()=>{
     by('retry').firstElementChild.textContent=invasion.active?'Retry invasion':openWorld?'Retry open world':actions.incidents.active?'Retry patrol':'Retry encounter'
     document.body.classList.add('knocked');gear.clear();clearKeys()
-    flying=false;landed=true;diving=false;vel.setScalar(0)
+    flying=false;landed=true;diving=false;resting=false
+    // Keep the momentum. The limp suit is thrown, not stopped dead.
+    vel.clampLength(0,32)
     if(document.pointerLockElement===canvas)document.exitPointerLock()
   }})
  crime=createCrime({scene,land,trace,fx,sound,notify,alarm:scene.userData.alarm,hurt:(n,d)=>actions.hurt(n,d),dead:()=>actions.dead})
@@ -143,7 +145,7 @@ async function launch(){
    heading.copy(direction(yaw,pitch));lateral.set(Math.cos(yaw),0,-Math.sin(yaw))
    camDist=dist;offset=off;stats.anchor?.();view.shadow?.()
  }
- const story=createStory({scene,camera,hero,pos,vel,heading,lateral,land,blocks,fx,debris,sound,actions,view,
+ const story=createStory({scene,camera,hero,trace,pos,vel,heading,lateral,land,blocks,fx,debris,sound,actions,view,
    setLighting,setWeather:(m)=>view.weather?.set?.(m,true),setLock,placePlayer,addShake:n=>{shake=Math.max(shake,n)}})
  function startStory(){
    if(mode==='boot')return
@@ -732,10 +734,20 @@ async function launch(){
  function motion(dt){
    if(actions.dead){
      const y=land.ground(pos.x,pos.z)+.021
-     if(pos.y>y+.01){
+      const flat=Math.hypot(vel.x,vel.z)
+     if(flat>.05){
+       const dir=new V(vel.x/flat,0,vel.z/flat),h=trace(eye(),dir,flat*dt+.5,.3,true)
+       if(h&&h.normal.dot(dir)<0){
+         const into=vel.dot(h.normal);if(into<0)vel.addScaledVector(h.normal,-1.25*into)
+       }else{pos.x+=vel.x*dt;pos.z+=vel.z*dt}
+       const drag=Math.exp(-dt*(resting?4.2:.25));vel.x*=drag;vel.z*=drag
+     }else vel.x=vel.z=0
+     resting=pos.y<=y+.03
+     if(pos.y<=y+.01){pos.y=y;vel.y=0}
+     else{
        vel.y=Math.max(-48,vel.y-31*dt)
        const h=trace(eye(),down,1.05-vel.y*dt,.1,true)
-       if(h){pos.y=Math.max(h.point.y+.024,y);vel.y=0}
+       if(h){pos.y=Math.max(h.point.y+.024,y);vel.y=0;resting=true}
        else pos.y=Math.max(y,pos.y+vel.y*dt)
      }
      return
@@ -1135,7 +1147,7 @@ async function launch(){
      shotDelay,winding,twinPulse:suit===11&&((winding?hand+1:hand)%3===0),shieldLife:gear.shieldLife,tetherTarget:gear.target,pathPitch:freeFlight&&ranged?actualPitch:undefined,sightPitch:pitch,
       pathYaw:flightAngle,loop:acro.loop,cork:acro.cork,wallKick:acro.kick,liftBurst:boostLift/.22,
      run:landed?run:0,fly:+flying,boost,bank,aim,fire,pitch:circuit||screw?0:fire>.1||['chest','salvo','beam','flame'].includes(actions.state.action)?pitch:actualPitch,suit,
-     ...actions.state,breach:brace,surface:acro.surface,jump:leaping?1-T.MathUtils.smoothstep(leapAge,1.1,1.6):0,jumpLoad:loading,grounded:landed,sprint,turn,vy:vel.y,hand:winding?hand%2:Math.max(0,hand-1)%2,
+     ...actions.state,ragdoll:{velocity:vel,floor:actions.dead&&!resting?land.ground(pos.x,pos.z):pos.y-.021},breach:brace,surface:acro.surface,jump:leaping?1-T.MathUtils.smoothstep(leapAge,1.1,1.6):0,jumpLoad:loading,grounded:landed,sprint,turn,vy:vel.y,hand:winding?hand%2:Math.max(0,hand-1)%2,
      strafe,brake:braking,land:Math.max(landing,Math.min(.4,preload*2.88)),drift:aero.drift,roll:aero.roll,flip:aero.flip,spring:aero.rebound,dive:+diving,vertical:clamp(vel.y/20,-1,1)})
    if(preload>0){
      for(const foot of hero.feet){

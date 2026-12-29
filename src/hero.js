@@ -9,6 +9,7 @@ const [rubber, dark, shell, edge, accent, ceramic, vent, strip, light, brass, go
 import {suits, finishes, suitRig} from './suits.js';
 import {makeAssembly} from './assembly.js';
 import {makeMotion} from './motion.js';
+import {makeRagdoll} from './ragdoll41.js';
 import {fitTitan} from './titan19.js';
 import {armor25} from './armor25.js';
 
@@ -1699,6 +1700,35 @@ export function createHero(scene) {
   const assembly=titan?.assembly??makeAssembly(sections,armor);
   const wardrobe=suitRig(rig);
   const motion=makeMotion(rig);
+  // Local +Z is the back of the pilot, so the +X limbs are side 0.
+  const sides=[...limbs].sort((a,b)=>b.s-a.s);
+  const ragdoll=makeRagdoll({root,base:pivot,chest:spine,head,scale:1.03,girth:1.2,crown:new THREE.Vector3(0,.24,0),
+    arms:sides.map(l=>({arm:l.arm,elbow:l.elbow,fist:l.palm})),
+    legs:sides.map(l=>({thigh:l.thigh,calf:l.knee,foot:l.boot}))});
+  const backward=new THREE.Vector3(),still=new THREE.Vector3();
+  let hitSeen=0;
+  // The pilot goes limp when the suit is knocked out. Heavy hits that leave
+  // them standing shake only the trunk and arms, since the feet stay in IK.
+  function react(dt,state){
+    const world=state.ragdoll;
+    if(!world||ragdoll.fatal&&state.action!=='ko')ragdoll.stop();
+    if(!world)return;
+    const fresh=state.hitSerial!==hitSeen;hitSeen=state.hitSerial;
+    const fatal=state.action==='ko';
+    if(fatal?!ragdoll.fatal:fresh&&state.action==='hurt'&&state.hitPower>.45){
+      backward.set(Math.sin(root.rotation.y),0,Math.cos(root.rotation.y));
+      const push=still.copy(state.hitDir??backward).setY(0);
+      if(push.lengthSq()<.01)push.copy(backward);
+      push.normalize();
+      // The knockout clip falls backward. Turn the fall along the blow.
+      const yaw=Math.atan2(push.x,push.z)-Math.atan2(backward.x,backward.z);
+      push.y=.25;
+      root.updateMatrixWorld(true);
+      ragdoll.start({velocity:world.velocity,push,yaw,fatal,duration:.55,
+        power:fatal?5:3.4*state.hitPower,point:spine.localToWorld(new THREE.Vector3(0,.42,0))});
+    }
+    ragdoll.update(dt,world.floor);
+  }
   let suit=-1,latch=0,auxiliary;
   function setSuit(i){
     const value=suits[i]?i:0;
@@ -1715,7 +1745,9 @@ export function createHero(scene) {
     const q=state.cover||0;
     armor.studio.value=state.showcase&&suit===0?1:0;
     armor.shade.value=q*(.84+.16*Math.cos(root.position.z*1.396));
+    ragdoll.release();
     motion.pose(dt,state,suit);
+    react(dt,state);
     const feedback=motion.feedback;
     const wave=state.action==='pulse'?(state.phase||0):(state.time||0)*2.5;
     armor.current.value.set(feedback.vent*feedback.weight,feedback.recoil*feedback.weight,wave);
@@ -1749,7 +1781,7 @@ export function createHero(scene) {
     const steps=({low:4,medium:5,high:7,ultra:9})[name]||9;
     for(const t of jetTaps)t.value=steps;
   }
-  return {...rig,update,setSuit,quality,assembly,material:armor.material,
+  return {...rig,ragdoll,update,setSuit,quality,assembly,material:armor.material,
     armorMaterial(i){const a=armorMaterial();a.set(i);return a.material},
     get stridePhase(){return motion.phase},
   };

@@ -40,7 +40,7 @@ export function deck33(scene,carrier,hooks={}) {
     if(!actors.length){people.removeFromParent();batches()}
     while(actors.length<n) {
       const id=actors.length, type=roster[id]
-      const a=deckActor(type,id)
+      const a=deckActor(type,id,carrier.root)
       people.add(a.root)
       a.home=new V()
       a.lock=new V()
@@ -58,6 +58,7 @@ export function deck33(scene,carrier,hooks={}) {
       a.root.visible=a.crew
       a.hp=0
       a.collapse=a.stun=a.charge=a.strike=a.brace=a.speed=a.gait=a.crouch=a.flash=0
+      a.ragdoll.stop();a.ragdoll.release()
       a.shove.set(0,0,0)
       a.phase=a.id*1.72
       a.root.rotation.set(0,0,0)
@@ -107,6 +108,15 @@ export function deck33(scene,carrier,hooks={}) {
   function drop(a) {
     a.hp=a.charge=a.flash=0
     a.collapse=.001
+    // Fall along the last blow. The clip on its own falls backward.
+    a.root.updateMatrixWorld(true)
+    const back=new V(0,0,-1).transformDirection(a.root.matrixWorld)
+    const push=a.shove.lengthSq()>.01?a.shove.clone().transformDirection(carrier.root.matrixWorld):back.clone()
+    push.y=0;push.normalize()
+    const yaw=atan2(push.x,push.z)-atan2(back.x,back.z)
+    push.y=.25
+    a.ragdoll.start({velocity:new V(),push,yaw,power:a.robot?4.2:5.2,fatal:true,
+      point:a.root.localToWorld(new V(0,1.35*a.height,0))})
   }
   function free(x,z) {
     return abs(x)<=48&&abs(z)<=45&&carrier.deckAt(x,z)
@@ -292,7 +302,7 @@ export function deck33(scene,carrier,hooks={}) {
       if(!a.hp) {
         a.collapse+=dt
         if(!supported)p.y-=dt*26*a.collapse
-        if(a.collapse>1.16)a.root.visible=false
+        if(a.collapse>(supported?5:1.6))a.root.visible=false
       } else {
         if(p.y>0) {
           p.y=max(0,p.y-dt*18)
@@ -308,7 +318,9 @@ export function deck33(scene,carrier,hooks={}) {
       const d2=p.distanceToSquared(player)
       if(d2>74*74)a.body.geometry=a.far
       else if(d2<66*66)a.body.geometry=a.near
+      a.ragdoll.release()
       pose(a,dt,time,active,cheer>0)
+      if(!a.hp)a.ragdoll.update(dt,carrier.world(p).y)
     }
     for(const b of [markers,shadows,bars,shots]) {
       b.visible=b.count>0

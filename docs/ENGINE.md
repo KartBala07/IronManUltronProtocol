@@ -9,6 +9,7 @@ The game uses native ES modules and Three.js. The version suffix in a file name 
 | [main.js](../src/main.js) · [pilot-actions.js](../src/pilot-actions.js) | Game loop, mode transitions and input |
 | [suits.js](../src/suits.js) · [hero.js](../src/hero.js) · [motion.js](../src/motion.js) | Suit profiles, character assembly and animation |
 | [body41.js](../src/body41.js) · [ragdoll41.js](../src/ragdoll41.js) | Springs, inertialization, stride and trajectory warping, arm IK, kinetic chain, active ragdoll |
+| [machines41.js](../src/machines41.js) | Tumbling wrecks of police units and sentries, with parts on breakable joints |
 | [city.js](../src/city.js) · [buildings.js](../src/buildings.js) · [fracture.js](../src/fracture.js) | City generation and building damage |
 | [invasion33.js](../src/invasion33.js) · [defense35.js](../src/defense35.js) | Invasion progression, reinforcements and relay defenses |
 | [carrier33.js](../src/carrier33.js) · [altitude36.js](../src/altitude36.js) | Meridian, altitude and collision rules |
@@ -55,6 +56,10 @@ Each street resident is seeded with its own tiny recurrent network ([mind37.js](
 | Fight | Move changes are inertialized. Hips, ribs and shoulder peak in turn before contact at phase .48. The lunge is timed to the contact frame and IK puts the fist on the hit point |
 
 Street opponents hit by heavy blows run the [active ragdoll](../src/ragdoll41.js): 15 particles with rigid links, whose muscle springs pull toward the current clip. Survivors blend back to their feet. Knockouts lose tone and settle on the street. [body41](../test/body41.mjs) and [response](../test/response.mjs) tests cover this layer.
+
+The same solver drives Iron Man, Ultron and the fighters on the Meridian deck. Their skeletons differ, so each passes `base` and receives the change between the clip and the simulated pose. Call `release()` before the clips, then `update()` after them. Iron Man goes limp on a knockout and keeps his momentum. A heavy hit that leaves him standing moves only his trunk, head and arms. Ultron reels when staggered and falls to the Unibeam.
+
+Police units and Ultron's sentries have no skeleton. [machines41.js](../src/machines41.js) tumbles the hull as a rigid body with wheels, fins, guns and lamps on ball joints that break under hard knocks. Wrecks are capped at 8 and clear after 8 seconds. [ragdoll41](../test/ragdoll41.mjs) covers both.
 
 ## Local verification
 

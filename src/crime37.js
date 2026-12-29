@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {makeMachines} from './machines41.js'
 
 // Wanted level, police dispatch and pursuit. Heat rises from hurting or
 // killing residents, wrecking the city or hitting officers. Units spawn out
@@ -15,6 +16,9 @@ const STAR=[.7,1.9,3.4,5.0,7.0] // heat needed for each star
 export function createCrime({scene,land,trace,fx,sound,notify,alarm,hurt,dead,hero,onWanted}){
   const group=new T.Group();group.name='Police';scene.add(group)
   const units=[],bullets=[]
+  const machines=makeMachines({scene:group,ground:(x,z)=>land.ground(x,z),trace,impact(p,speed){
+    fx?.hit?.(p.clone(),new V(0,1,0),min(.8,speed*.06));if(speed>7)sound?.impact?.(false)
+  }})
   let enabled=true,clock=0,heat=0,level=0,flee=0,spawnCD=.4,hudFlash=0
 
   // Shared geometry & materials keep six cruisers to a handful of batches
@@ -185,7 +189,9 @@ export function createCrime({scene,land,trace,fx,sound,notify,alarm,hurt,dead,he
     for(let i=units.length-1;i>=0;i--)removeUnit(i)
     for(const b of bullets){b.mesh.visible=false;b.live=false}
   }
-  function destroyUnit(u){
+  // Wheels, pods, lamps and guns hang loose once a unit is knocked out.
+  const slack=mesh=>[mats.rubber,mats.gun,redMat,blueMat].includes(mesh.material)||mesh.material===mats.armor&&mesh.scale.y<.6&&mesh.scale.z>2
+  function destroyUnit(u,dir,point){
     const i=units.indexOf(u);if(i<0)return
     u.hp=0;stats.kills++
     fx?.hit?.(u.p.clone().setY(u.p.y+.2),new V(0,1,0),u.kind==='gunship'?1.5:.85)
@@ -194,6 +200,13 @@ export function createCrime({scene,land,trace,fx,sound,notify,alarm,hurt,dead,he
     sound?.impact?.(true)
     if(alarm)alarm(u.p,22)
     removeUnit(i)
+    group.add(u.g);u.g.visible=true;u.g.scale.setScalar(1)
+    const push=(dir?.clone()??new V()).setY(0)
+    if(push.lengthSq()<.01)push.set(sin(u.yaw+PI),0,cos(u.yaw+PI))
+    push.normalize().setY(u.kind==='cruiser'?.75:.3)
+    // Its lift jets go out with it.
+    for(const o of [...u.g.children])if(o.material===scanMat&&o.position.y<-1)o.removeFromParent()
+    machines.launch(u.g,{loose:slack,velocity:u.vel,push,power:u.kind==='gunship'?4:u.kind==='drone'?8:7,point})
     addHeat(u.kind==='gunship'?1.5:.95)
   }
 
@@ -210,7 +223,7 @@ export function createCrime({scene,land,trace,fx,sound,notify,alarm,hurt,dead,he
       if(dmg<1)continue
       u.hp-=dmg;u.flash=.14;hit++
       fx?.flash?.(u.p,0xffd27a,.9,.08)
-      if(u.hp<=0){destroyUnit(u);killed++}
+      if(u.hp<=0){destroyUnit(u,dir,point);killed++}
     }
     return {hit,killed}
   }
@@ -387,6 +400,7 @@ export function createCrime({scene,land,trace,fx,sound,notify,alarm,hurt,dead,he
   // --- Update loop ----------------------------------------------------------
   function update(dt,pos,vel){
     clock+=dt
+    machines.update(dt)
     if(hudFlash>0){
       hudFlash-=dt
       if(hudFlash<=0){const el=typeof document!=='undefined'&&document.getElementById('wanted');el&&el.classList.remove('notice')}
@@ -435,7 +449,7 @@ export function createCrime({scene,land,trace,fx,sound,notify,alarm,hurt,dead,he
   }
 
   function reset(){
-    clearUnits()
+    clearUnits();machines.clear()
     heat=0;level=0;flee=0;spawnCD=.4;hudFlash=0
     syncHud(false)
   }
@@ -443,7 +457,7 @@ export function createCrime({scene,land,trace,fx,sound,notify,alarm,hurt,dead,he
     value=!!value
     if(value===enabled)return
     enabled=value
-    if(!enabled){clearUnits();heat=0;level=0;flee=0;syncHud(false)}
+    if(!enabled){clearUnits();machines.clear();heat=0;level=0;flee=0;syncHud(false)}
   }
   function statsOut(){
     return {wanted:level,heat:+heat.toFixed(2),active:enabled,
@@ -454,5 +468,6 @@ export function createCrime({scene,land,trace,fx,sound,notify,alarm,hurt,dead,he
   return {report,update,reset,setActive,ray,strike,stats:statsOut,
     get level(){return level},get heat(){return heat},
     get active(){return level>0||units.some(u=>!u.leaving)},
+    get wrecks(){return machines.wrecks},
     get enabled(){return enabled},get units(){return units}}
 }

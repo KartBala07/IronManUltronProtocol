@@ -5,6 +5,8 @@
 // slow-motion counters, QTEs, repulsor hit tests and a Unibeam finisher.
 import * as T from 'three'
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js'
+import {makeRagdoll} from './ragdoll41.js'
+import {makeMachines} from './machines41.js'
 
 const V = T.Vector3, PI = Math.PI, UP = new V(0, 1, 0), DOWN = new V(0, -1, 0)
 const clamp = T.MathUtils.clamp, lerp = T.MathUtils.lerp, rand = Math.random
@@ -60,13 +62,30 @@ function droneMesh() {
   const core = new T.Mesh(new T.OctahedronGeometry(.56, 0), metal); core.scale.y = 1.28; g.add(core)
   const head = new T.Mesh(new T.SphereGeometry(.27, 12, 8), dark); head.position.set(0, .12, .38); g.add(head)
   const eye = new T.Mesh(new T.SphereGeometry(.115, 10, 8), glow); eye.position.set(0, .16, .61); g.add(eye)
-  const ring = new T.Mesh(new T.TorusGeometry(.82, .055, 8, 28), dark); ring.rotation.x = PI / 2; g.add(ring)
+  const ring = new T.Mesh(new T.TorusGeometry(.82, .055, 8, 28), dark); ring.rotation.x = PI / 2; ring.userData.loose = true; g.add(ring)
   for (const s of [-1, 1]) {
-    const fin = new T.Mesh(new T.BoxGeometry(.1, .52, .62), metal); fin.position.set(s * .78, .02, 0); fin.rotation.z = s * .28; g.add(fin)
+    const fin = new T.Mesh(new T.BoxGeometry(.1, .52, .62), metal); fin.position.set(s * .78, .02, 0); fin.rotation.z = s * .28; fin.userData.loose = true; g.add(fin)
     const jet = new T.Mesh(new T.SphereGeometry(.12, 8, 6), glow); jet.position.set(s * .78, -.3, 0); g.add(jet)
   }
   g.userData.mats = [metal, dark]
   return g
+}
+
+// The Ultron model is a full character rig. Its -X limbs are on his right.
+function ultronRagdoll(root, model) {
+  const bone = name => model.getObjectByName(T.PropertyBinding.sanitizeNodeName(name))
+  const body = []; model.traverse(o => { if (o.isSkinnedMesh) body.push(o) })
+  const side = (s, ankle) => ({
+    arm: {arm: bone(`arm ${s} shoulder 2`), elbow: bone(`arm ${s} elbow`), fist: bone(`arm ${s} wrist`)},
+    leg: {thigh: bone(`leg ${s} thigh`), calf: bone(`leg ${s} knee`), foot: bone(`leg ${s} ${ankle}`)}
+  })
+  const right = side('right', 'ankle'), left = side('left', 'foot')
+  const rig = {root, base: bone('root hips'), chest: bone('spine lower'), head: bone('head neck lower'),
+    arms: [right.arm, left.arm], legs: [right.leg, left.leg], scale: 1.9, girth: 1.1, crown: new V(0, .36, 0)}
+  const joints = [rig.base, rig.chest, rig.head, ...rig.arms.flatMap(Object.values), ...rig.legs.flatMap(Object.values)]
+  if (joints.some(j => !j)) return null
+  rig.body = body.sort((a, b) => b.geometry.attributes.position.count - a.geometry.attributes.position.count)[0]
+  return makeRagdoll(rig)
 }
 
 export function createStory(ctx) {
@@ -95,7 +114,9 @@ export function createStory(ctx) {
   const placeholder = fallbackBoss(); bossRoot.add(placeholder)
   const glowLight = new T.PointLight(0xff3818, 26, 18, 1.7); glowLight.position.set(0, 2.4, .5); bossRoot.add(glowLight)
   const eyeLight = new T.PointLight(0xff5a2a, 10, 8, 2); eyeLight.position.set(0, 3.2, .6); bossRoot.add(eyeLight)
-  let modelReady = false
+  let modelReady = false, ragdoll = null, fallAge = -1
+  const machines = makeMachines({scene, ground: (x, z) => land.ground(x, z), trace: ctx.trace,
+    impact(p, speed) { fx.hit(p.clone(), UP.clone(), Math.min(.7, speed * .06)); if (speed > 6) sound.impact(false) }})
   const loadPromise = (async () => {
     try {
       const data = await decodeUltron(); if (!data) return
@@ -121,6 +142,7 @@ export function createStory(ctx) {
         bossRoot.remove(placeholder)
         bossRoot.add(model)
         modelReady = true
+        ragdoll = ultronRagdoll(bossRoot, model)
         resolve()
       }, reject))
     } catch (err) {
@@ -165,7 +187,7 @@ export function createStory(ctx) {
     shockwaves.push({m, x, z, r: .4, maxR, speed, dmg, hit: false, delay, age: 0}); }
   function spawnDrone(x, z, hp = 56) {
     const g = droneMesh(); scene.add(g)
-    const d = {group: g, hp, maxHp: hp, alive: true, pos: new V(x, 3.4, z), angle: rand() * PI * 2,
+    const d = {group: g, hp, maxHp: hp, alive: true, pos: new V(x, 3.4, z), vel: new V(), angle: rand() * PI * 2,
       radius: 5.5 + rand() * 4.5, height: 2.6 + rand() * 2.2, speed: .75 + rand() * .5, dir: rand() < .5 ? 1 : -1,
       shootCD: 1.4 + rand() * 2, flash: 0, phase: rand() * 6}
     drones.push(d); return d
@@ -289,7 +311,11 @@ export function createStory(ctx) {
     d.hp -= amount; d.flash = 1
     fx.hit(point, dir.clone().negate(), .55)
     if (d.hp <= 0) {
-      d.alive = false; scene.remove(d.group)
+      d.alive = false
+      // Shot sentries drop out of the air with their ring and fins loose.
+      for (const m of d.group.userData.mats) m.emissive?.setScalar(0)
+      const push = dir.clone().setY(0); if (push.lengthSq() > .01) push.normalize(); push.y = .35
+      machines.launch(d.group, {diamond: true, loose: o => o.userData.loose, velocity: d.vel, push, power: 7, point})
       fx.flash(point, 0xffa346, 1.8, .12); fx.hit(point, new V(0, 1, 0), 1.1)
       debris.hit(point, UP.clone(), 1.05, true); sound.impact(true); addShake?.(.05)
       bark('JARVIS', 'Sentry down.', 'j7')
@@ -305,11 +331,21 @@ export function createStory(ctx) {
       boss.staggerMeter += dmg * 1.15
       if (boss.staggerMeter >= 100 && boss.stagger <= 0) {
         boss.staggerMeter = 0; boss.stagger = 1.35; boss.state = 'stagger'; boss.atk = null
+        knockBoss(6, 1.3)
         const p = bossPos().add(new V(0, 1.9, 0))
         fx.flash(p, 0xffc66a, 1.7, .13); fx.wave(bossPos(), 5); sound.impact(true); bark('JARVIS', 'He is staggered — hit him now.', 'j5')
       }
     }
     checkPhaseThresholds()
+  }
+  // Knock Ultron away from the pilot. A fatal blow takes him off his feet.
+  function knockBoss(power, duration, fatal = false) {
+    if (!ragdoll) return
+    const push = new V(boss.x - pos.x, 0, boss.z - pos.z)
+    if (push.lengthSq() < .01) push.set(0, 0, -1)
+    push.normalize(); push.y = fatal ? .4 : .15
+    bossRoot.updateMatrixWorld(true)
+    ragdoll.start({velocity: new V(), push, power, duration, fatal, point: bossRoot.position.clone().add(new V(0, 2.4, 0))})
   }
   function checkPhaseThresholds() {
     if (stage !== 'boss') return
@@ -379,7 +415,7 @@ export function createStory(ctx) {
     finisherReady = false; finisherDone = false; finisher = null; qte = null; dialog = null; barkMsg = null
     boss.phase = 1; boss.hp = BOSS_MAX; boss.stagger = 0; boss.staggerMeter = 0; boss.entrance = 0; boss.atk = null; boss.state = 'hidden'; boss.flash = 0
     for (const k of Object.keys(stats)) stats[k] = 0
-    clearDrones(); clearOrbs(); clearFxLists()
+    clearDrones(); clearOrbs(); clearFxLists(); machines.clear(); standBoss()
     bossRoot.visible = false; bossRoot.rotation.set(0, 0, 0); bossRoot.scale.setScalar(1)
     dom.root.hidden = false; dom.boss.hidden = true; dom.dialog.hidden = true; dom.qte.hidden = true
     dom.prompt.hidden = true; dom.end.hidden = true; dom.banner.hidden = true; dom.parry.classList.remove('show')
@@ -506,6 +542,7 @@ export function createStory(ctx) {
     }
     if (finisher.t >= 1.35 && !finisher.exploded) {
       finisher.exploded = true; boss.hp = 0
+      knockBoss(11, 1, true); if (ragdoll) fallAge = 0
       const c = bossPos().add(new V(0, 2, 0))
       fx.flash(c, 0xfff0c8, 3.2, .3); fx.wave(bossPos(), 18); fx.hit(c, UP.clone(), 2.2)
       debris.hit(c, DOWN.clone(), 2.4, true); debris.breach(c, new V(0, 0, -1), 2.1); sound.collapse(2.3); addShake?.(.36)
@@ -518,7 +555,8 @@ export function createStory(ctx) {
     if (stage === 'victory') return
     stopVoice()
     stage = 'victory'; cinematic = true; locked = true; setLock(true); camSnap = true; document.body.classList.add('story-cinematic')
-    bossRoot.visible = false; dom.boss.hidden = true; dom.prompt.hidden = true; dom.qte.hidden = true
+    // His body stays where it fell, dark, behind the closing card.
+    bossRoot.visible = fallAge >= 0; dom.boss.hidden = true; dom.prompt.hidden = true; dom.qte.hidden = true
     objective('EPILOGUE', 'Ultron Protocol terminated')
     unlock(); locked = true; cinematic = true; setLock(true); document.body.classList.add('story-cinematic')
     showEnd('ULTRON PROTOCOL COMPLETE', 'ULTRON DEFEATED',
@@ -537,6 +575,7 @@ export function createStory(ctx) {
   function stop() {
     stopVoice(); active = false; dialog = null; qte = null; locked = false; cinematic = false; slowmo = 0
     setLock(false); clearDrones(); clearOrbs(); clearFxLists(); updateBeam(false); bossRoot.visible = false
+    machines.clear(); standBoss()
     dom.root.hidden = true; dom.boss.hidden = true; dom.dialog.hidden = true; dom.qte.hidden = true
     dom.prompt.hidden = true; dom.end.hidden = true; dom.banner.hidden = true
     document.body.classList.remove('story-active', 'story-cinematic')
@@ -667,10 +706,12 @@ export function createStory(ctx) {
       const tx = center.x + Math.cos(d.angle) * d.radius
       const tz = center.z + Math.sin(d.angle) * d.radius
       const ty = land.ground(tx, tz) + d.height + Math.sin(clock * 2.1 + d.phase) * .28
+      d.vel.copy(d.pos)
       d.pos.x = lerp(d.pos.x, tx, 1 - Math.exp(-dt * 2.4))
       d.pos.z = lerp(d.pos.z, tz, 1 - Math.exp(-dt * 2.4))
       d.pos.y = lerp(d.pos.y, ty, 1 - Math.exp(-dt * 3))
       d.group.position.copy(d.pos)
+      if (dt > 0) d.vel.subVectors(d.pos, d.vel).divideScalar(dt); else d.vel.setScalar(0)
       const fxDir = pos.clone().setY(pos.y + 1.1).sub(d.pos)
       d.group.rotation.y = Math.atan2(fxDir.x, fxDir.z)
       d.group.rotation.z = Math.sin(clock * 2.5 + d.phase) * .08
@@ -731,7 +772,20 @@ export function createStory(ctx) {
       if (s.r >= s.maxR - .05) { scene.remove(s.m); shockwaves.splice(i, 1) }
     }
   }
+  function standBoss() { fallAge = -1; bossRoot.rotation.order = 'XYZ'; ragdoll?.stop(); ragdoll?.release() }
   function updateRig(dt) {
+    ragdoll?.release()
+    if (fallAge >= 0) {
+      // There is no knockout clip. Tip the whole rig back and let the body
+      // settle onto it from the hover height.
+      fallAge += dt
+      const down = T.MathUtils.smoothstep(fallAge, .05, .7), g = land.ground(boss.x, boss.z)
+      bossRoot.position.set(boss.x, lerp(g + .4, g + .3, down), boss.z)
+      bossRoot.rotation.set(-PI / 2 * down, boss.face, 0, 'YXZ')
+      glowLight.intensity = 12 * (1 - down); eyeLight.intensity = 5 * (1 - down)
+      ragdoll.update(dt, g)
+      return
+    }
     if (boss.entrance > 0) boss.entrance = Math.max(0, boss.entrance - dt)
     boss.face = Math.atan2(pos.x - boss.x, pos.z - boss.z)
     const g = land.ground(boss.x, boss.z)
@@ -745,6 +799,7 @@ export function createStory(ctx) {
     bossRoot.scale.setScalar(s)
     glowLight.intensity = (boss.phase === 1 ? 12 : boss.phase === 2 ? 18 : 26) * (1 + boss.flash * .9) * (boss.stagger > 0 ? .55 : 1)
     eyeLight.intensity = (3 + boss.phase * 2.5) * (1 + boss.flash)
+    ragdoll?.update(dt, g)
     if (boss.flash > 0.45) glowLight.color.setHex(0xffe2a6); else glowLight.color.setHex(boss.phase >= 3 ? 0xff1a0e : 0xff3818)
   }
 
@@ -782,6 +837,7 @@ export function createStory(ctx) {
   function update(dt, raw) {
     if (!active) return
     clock += dt
+    machines.update(dt)
     if (slowmo > 0) slowmo = Math.max(0, slowmo - raw)
     if (bannerTime > 0) { bannerTime -= raw; if (bannerTime <= 0) dom.banner.hidden = true }
     if (parryTime > 0) { parryTime -= raw; if (parryTime <= 0) { dom.parry.classList.remove('show'); setText(dom.parry, 'PARRY') } }
@@ -869,7 +925,7 @@ export function createStory(ctx) {
     get active() { return active }, get stage() { return stage }, get threat() { return active && !['victory', 'dead', 'intro', 'idle'].includes(stage) },
     get timeScale() { return slowmo > 0 ? .32 : 1 }, get cinematicActive() { return cinematic }, get locked() { return locked },
     get modelReady() { return modelReady }, get bossRoot() { return bossRoot }, get drones() { return drones },
-    get bossHp() { return boss.hp }, get bossPhase() { return boss.phase },
+    get bossHp() { return boss.hp }, get bossPhase() { return boss.phase }, get ragdoll() { return ragdoll }, get wrecks() { return machines.wrecks },
     stats: () => ({...stats, stage, phase: boss.phase, bossHp: boss.hp, bossMax: BOSS_MAX, finisherReady, finisherDone,
       dialog: !!dialog, qte: qte ? {timer: qte.timer, key: qte.key} : null, modelReady, drones: drones.filter(d => d.alive).length,
       health: actions.stats().hp, objective: objectiveText, chapter: chapterText, voiceLines: Object.keys(VOICE).length,
