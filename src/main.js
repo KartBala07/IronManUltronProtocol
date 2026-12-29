@@ -102,16 +102,17 @@ async function launch(){
  let since=0,frameCount=0,scale=1,shakeTime=0,lastfps=60
  let wingCarry=false
  let deckLoad=0,launchAssist=false,tracking=0,opening=0,launchChase=0,launchAge=5
- const launchTip='Hold W + Shift   /   Lean and launch',jumpTip='Take off with Space, then tap U'
+ const launchTip='Hold W + Shift   /   Lean and launch',jumpTip='Hold Space to take off, then tap U'
  const padLaunch='Left stick ↑ + RB   /   Lean and launch',psLaunch=padLaunch.replace('RB','R1')
- const padJump='Take off with A, then LB + LT',psJump='Take off with ✕, then L1 + L2'
+ const padJump='Hold A to take off, then LB + LT',psJump='Hold ✕ to take off, then L1 + L2'
  let touch,carrier,deckFight,invasion,encounterVisible=false
  let crime=null,openWorld=false,civilianRamCD=0
- const hintFor=(keys,ps,xbox)=>touch?.enabled?(keys===launchTip?'Push the stick fully forward to launch':'Tap Lift, then Moves'): document.body.dataset.input==='gamepad'?document.body.dataset.pad==='ps'?ps:xbox:keys
+ const hintFor=(keys,ps,xbox)=>touch?.enabled?(keys===launchTip?'Push the stick fully forward to launch':'Hold Lift, then Moves'): document.body.dataset.input==='gamepad'?document.body.dataset.pad==='ps'?ps:xbox:keys
  let practiceStart=false,padOpen=true,nextPadCheck=0
  let brace=0,braceTimer=0,preload=0,lastGust=-20
  let winding=false,queuedShot=false,orbit=0,orbitHold=0,ramTargetCD=0
  let hoverView=0,camDist=5.3,offset=.8,wasBoost=false,diving=false
+ let leaping=false,leapAge=0
  let glideAge=2,glidePose=0,glideSide=1,glidePrep=0,rollPulse=false,scuff=0,rollView=0
  let landing=0,braking=0,lastSpeed=0,strafe=0,kneel=0,dropView=2,impactAge=2,flare=0,plantView=0
  let rupture=null,ruptureCD=0,stutter=0,sprint=0,gripTravel=0
@@ -326,7 +327,7 @@ async function launch(){
    wingCarry=false;launchAssist=false;tracking=opening=0
    preload=brace=braceTimer=0;lastGust=-20;sprint=stutter=orbit=orbitHold=ramTargetCD=0;winding=queuedShot=false
    pos.copy(home);vel.set(0,0,0);yaw=0;pitch=-.066;turn=0;bank=0;boost=0
-   flying=true;landed=false;diving=false
+   flying=true;landed=false;diving=leaping=false;leapAge=0
    deckLoad=0;launchChase=0;launchAge=5;scene.userData.sunAdapt=0
    aim=fire=glare=shake=ramDelay=0
    glideAge=2;glidePrep=glidePose=rollView=scuff=0;glideSide=1;rollPulse=false
@@ -723,7 +724,7 @@ async function launch(){
    glare=Math.max(glare,.094)
  }
  function wallKick(side){
-   if(!acro.rebound(vel,side))return
+   if(!acro.rebound(vel,side,pos))return
    aero.collide();braceTimer=.095
    fx.flash(eye(),kit.color,2.1,.12)
    shake=Math.max(shake,.083)
@@ -787,7 +788,15 @@ async function launch(){
    if(!rolling)rollPulse=false
    if((climb>0||preload>0)&&!flying&&!rolling){
      preload+=dt
-     if(preload>=.115||!landed&&preload<.02){
+     // Both moves share one crouch. Letting go of Space springs into a jump.
+     // Holding it keeps loading for another beat, then lights the boots.
+     if(landed&&climb<=0&&!launchAssist){
+       if(preload>=.115){
+         leaping=true;leapAge=preload=0;landed=false
+         vel.y=12.2;pos.y+=.035
+         sound.trick('leap')
+       }
+     }else if(preload>=(launchAssist?.115:.18)||!landed&&preload<.02){
        const pushed=landed&&!launchAssist
        actions.startAction('launch');flying=true;landed=false;vel.y=10;preload=0
        if(pushed)depart(forward)
@@ -837,14 +846,18 @@ async function launch(){
        // Retain lateral momentum, allow steering around building corners.
        vel.lerp(dest,1-Math.exp(-dt*1.84))
        gear.pull(dt)
-     }else if(!acro.move(dt,vel,dest)&&!aero.move(dt,vel,dest,burning)){
+     }else if(!acro.move(dt,vel,dest,pos)&&!aero.move(dt,vel,dest,burning)){
        if(boostLift>0&&climb>=0)dest.y=Math.max(dest.y,8.5*boostLift/.22)
        vel.lerp(dest,1-Math.exp(-dt*(burning?kit.throttle:dest.lengthSq()<.01?6.6:5.8)))
      }
    }
    else{
-     vel.x=damp(vel.x,dest.x,15,dt);vel.z=damp(vel.z,dest.z,15,dt)
-     vel.y=Math.max(-68,vel.y-34*dt)
+     // A jump keeps the momentum of the run-up and hangs near the top.
+     const grip=leaping?2.6:15
+     vel.x=damp(vel.x,dest.x,grip,dt);vel.z=damp(vel.z,dest.z,grip,dt)
+     const hang=leaping?.4+.6*T.MathUtils.smoothstep(Math.abs(vel.y),.6,5.5):1
+     vel.y=Math.max(-68,vel.y-34*hang*dt)
+     leapAge+=dt
    }
    boostLift=Math.max(0,boostLift-dt)
    landed=false
@@ -872,7 +885,7 @@ async function launch(){
        // component from gravity while the pilot has no movement input.
        if(impact.vessel&&landed&&!flying&&!side&&!forward&&vel.lengthSq()<.36)vel.setScalar(0)
        if(flying&&!diving&&into<0){
-         acro.contact(n,vel,lateral,-into)
+         acro.contact(n,vel,lateral,-into,impact.point)
          if(acro.name&&Math.abs(n.y)>.39)acro.cancel()
          if(Math.abs(n.y)<.64){
            aero.collide()
@@ -1000,21 +1013,23 @@ async function launch(){
    const raised=((lmb||rmb||queuedShot)&&actions.canFire)||(rupture&&rupture.age<.5)
    fire=damp(fire,raised?1:0,raised?42:9,dt)
    landing=damp(landing,0,6,dt)
+   const jumped=leaping
+   if(landed||flying)leaping=false
    if(landed&&priorAir&&fall<-3){
-     if(fall< -8)alarm(pos,clamp(11-fall*.61,16,42))
+     if(fall< -8&&!jumped)alarm(pos,clamp(11-fall*.61,16,42))
      if(suit===2&&fall< -17){
        fx.wave(pos,11);sound.combat('absorb')
        actions.incidents.area(pos,9,28,up)
        city.gust(pos,10)
      }
-     landing=clamp(-fall*.06,0,1)
+     landing=clamp(-fall*(jumped?.052:.06),0,1)
      boostLift=0
      if(!diving)fx.wash(pos,kit.color,.25+.71*landing,true)
    }
    // A shallow, fast arrival transfers momentum into a two-foot skid.
    // Pick the leading leg from lateral travel and keep it through recovery.
    const glideAllowed=actions.state.action==='idle'&&!lmb&&!rmb&&!diving
-   if(priorAir&&landed&&!flying&&fall< -3&&approachSpeed>11&&glideAllowed){
+   if(priorAir&&landed&&!flying&&fall< -3&&approachSpeed>11&&glideAllowed&&!jumped){
      glideAge=0;glideSide=vel.dot(lateral)<-.7?-1:1
      shake=Math.max(shake,.063);alarm(pos,16)
    }
@@ -1096,6 +1111,7 @@ async function launch(){
    }
    brace=damp(brace,+contactSoon,contactSoon?25:10,dt)
    const run=clamp(Math.hypot(vel.x,vel.z)/7,0,1)
+   const loading=landed&&!flying&&preload>0?T.MathUtils.smoothstep(preload,0,.1):0
    const actualPitch=vel.length()>4?Math.asin(clamp(vel.y/vel.length(),-1,1)):pitch
    const ready=tracking*(1-T.MathUtils.smoothstep(vel.length(),.2,6)*(1-sprint))*(1-T.MathUtils.smoothstep(deck.spawnZ-pos.z,2,9))
    const windup=0
@@ -1119,8 +1135,8 @@ async function launch(){
      shotDelay,winding,twinPulse:suit===11&&((winding?hand+1:hand)%3===0),shieldLife:gear.shieldLife,tetherTarget:gear.target,pathPitch:freeFlight&&ranged?actualPitch:undefined,sightPitch:pitch,
       pathYaw:flightAngle,loop:acro.loop,cork:acro.cork,wallKick:acro.kick,liftBurst:boostLift/.22,
      run:landed?run:0,fly:+flying,boost,bank,aim,fire,pitch:circuit||screw?0:fire>.1||['chest','salvo','beam','flame'].includes(actions.state.action)?pitch:actualPitch,suit,
-     ...actions.state,breach:brace,grounded:landed,sprint,turn,vy:vel.y,hand:winding?hand%2:Math.max(0,hand-1)%2,
-     strafe,brake:braking,land:Math.max(landing,preload*.36*8),drift:aero.drift,roll:aero.roll,flip:aero.flip,spring:aero.rebound,dive:+diving,vertical:clamp(vel.y/20,-1,1)})
+     ...actions.state,breach:brace,surface:acro.surface,jump:leaping?1-T.MathUtils.smoothstep(leapAge,1.1,1.6):0,jumpLoad:loading,grounded:landed,sprint,turn,vy:vel.y,hand:winding?hand%2:Math.max(0,hand-1)%2,
+     strafe,brake:braking,land:Math.max(landing,Math.min(.4,preload*2.88)),drift:aero.drift,roll:aero.roll,flip:aero.flip,spring:aero.rebound,dive:+diving,vertical:clamp(vel.y/20,-1,1)})
    if(preload>0){
      for(const foot of hero.feet){
        const sole=foot.getWorldPosition(new V());sole.y+=.076

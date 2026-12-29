@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {makeIncidents} from './incidents.js'
 import {specials} from './specials.js'
+import {warpSpeed} from './body41.js'
 const V=T.Vector3,down=new V(0,-1,0),up=new V(0,1,0)
 const clamp=T.MathUtils.clamp,lerp=T.MathUtils.lerp,by=id=>document.getElementById(id)
 const duration={idle:1,pulse:.244,punch:.365,cross:.435,kick:.58,uppercut:.593,parry:.405,somersault:1.04,dodge:.46,backroll:.91,block:.35,hurt:.34,ko:1.04,
@@ -17,6 +18,8 @@ export function pilotActions({scene,camera,fx,land,trace,sound,notify,alarm,city
  let kneeDrive=false,connected=false
  let intercept=null,windTime=0,airWind=0,airDrive=0,airReturn=0,airHits=0,jetFired=false
  const recoil=new V()
+ const hitDir=new V()
+ let hitSerial=0,hitPower=0,strikePoint=null
  const assist=(from,dir,len,cone)=>incidents.active?incidents.target(pos,dir,len,cone):externalTarget?.(from,dir,len,cone)??null
  const incidents=makeIncidents({scene,camera,fx,land,trace,sound,notify,hurt,alarm})
  const effects=specials({scene,hero,sound,fx,trace:aimTrace,hit,assist,patrol:()=>incidents.active})
@@ -51,7 +54,7 @@ export function pilotActions({scene,camera,fx,land,trace,sound,notify,alarm,city
  }
  function change(a){
    action=a;phase=elapsed=0;attackDelivered=false;commands++
-   intercept=target=null;jetFired=kneeDrive=connected=false
+   intercept=target=strikePoint=null;jetFired=kneeDrive=connected=false
    windTime=airWind=airDrive=airReturn=0;recoil.setScalar(0)
  }
  function drop(){
@@ -87,7 +90,10 @@ export function pilotActions({scene,camera,fx,land,trace,sound,notify,alarm,city
    }
    const loss=Math.max(1,Math.round(amount));hp=Math.max(0,hp-loss);bruised=4.8;invuln=.25
    fx.flash(eye(),0xff5421,1.31,.16);kick(.105,.18)
-   if(dir)vel.addScaledVector(dir,Math.min(5,loss*.39))
+   if(dir){
+     vel.addScaledVector(dir,Math.min(5,loss*.39))
+     hitDir.copy(dir);hitPower=clamp(loss/16,.25,1);hitSerial++
+   }
    if(!hp){effects.reset();drop();change('ko');sound.combat('ko');knocked()}
    return loss
  }
@@ -205,7 +211,8 @@ export function pilotActions({scene,camera,fx,land,trace,sound,notify,alarm,city
       if(target&&phase<.48){
         const d=target.clone().sub(eye())
         if(!air)d.y=0
-        const reach=Math.min(15,Math.max(0,d.length()-1.28)*10)
+        // Warp the lunge so the gap closes as the fist lands, not before.
+        const reach=warpSpeed(d.length()-1.28,(.48-phase)*duration[action],15)
         dest.addScaledVector(d.normalize(),reach)
         vel.lerp(dest,Math.min(1,dt*21))
       }else if(!target)dest.addScaledVector(heading,2.4*Math.sin(Math.PI*phase))
@@ -277,6 +284,7 @@ export function pilotActions({scene,camera,fx,land,trace,sound,notify,alarm,city
    const d=pt?pt.clone().sub(eye()).normalize():heading.clone()
    const h=aimTrace(eye(),d,range,.17)
    if(!h)return
+   strikePoint=h.point.clone()
    if(h.enemy){
      const loss=incidents.damage(h.enemy,[24,30,51,54][i]*kit.damage*glove,d,action,h.point)
      if(air&&loss>0){
@@ -373,7 +381,7 @@ export function pilotActions({scene,camera,fx,land,trace,sound,notify,alarm,city
     }
  }
  return {incidents,aimTrace,sight,assist,hit,hurt,input,update,move,render,start,reset,clear,startAction,
-   get state(){return {action,phase,kneeDrive,stance,dodgeSide,airWind,airDrive,airReturn}},get dead(){return hp<=0},get label(){return names[action]},
+   get state(){return {hitDir,hitSerial,hitPower,strikePoint:combo.includes(action)?strikePoint??target:null,action,phase,kneeDrive,stance,dodgeSide,airWind,airDrive,airReturn}},get dead(){return hp<=0},get label(){return names[action]},
    get canFire(){return hp>0&&['idle','pulse','beam','launch'].includes(action)},
    get rangedFire(){return action==='beam'||moveSkills.includes(action)},
    get busy(){return !free()||carrying||action==='block'},get holding(){return carrying},

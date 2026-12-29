@@ -8,6 +8,7 @@ The game uses native ES modules and Three.js. The version suffix in a file name 
 |---|---|
 | [main.js](../src/main.js) · [pilot-actions.js](../src/pilot-actions.js) | Game loop, mode transitions and input |
 | [suits.js](../src/suits.js) · [hero.js](../src/hero.js) · [motion.js](../src/motion.js) | Suit profiles, character assembly and animation |
+| [body41.js](../src/body41.js) · [ragdoll41.js](../src/ragdoll41.js) | Springs, inertialization, stride and trajectory warping, arm IK, kinetic chain, active ragdoll |
 | [city.js](../src/city.js) · [buildings.js](../src/buildings.js) · [fracture.js](../src/fracture.js) | City generation and building damage |
 | [invasion33.js](../src/invasion33.js) · [defense35.js](../src/defense35.js) | Invasion progression, reinforcements and relay defenses |
 | [carrier33.js](../src/carrier33.js) · [altitude36.js](../src/altitude36.js) | Meridian, altitude and collision rules |
@@ -40,6 +41,20 @@ A world-space screenshot can make a good landing look like sliding because the b
 ### One small network per pedestrian
 
 Each street resident is seeded with its own tiny recurrent network ([mind37.js](../src/mind37.js)): 12 senses → 8 leaky tanh hidden units → 8 drives (glance, talk with hands, sociability, lane drift, tempo, curiosity, pause, phone). Weights are generated from `mindSeed(serial, start)` at population time and never shared, so the same resident behaves the same way after `crowd.reset()`. The network thinks at about 10 Hz on a per-person staggered clock; drives are smoothed every frame with `1 − exp(−k·dt)` so behaviour is frame-rate independent. While a person is calm the drives add pauses, phone checks, window browsing, chats with neighbours, tempo changes, gawking, pointing and a slower, glance-back recovery after panic. Panic, alarms and spectators keep their original rules and gate the brain's speed modifiers off. Inspect it via `crowd.minds(point, radius)` (hidden state, outputs, seed, weights fingerprint) and `crowd.stats().minds`.
+
+### The physical layer over the clips
+
+[body41.js](../src/body41.js) holds the reusable maths and [motion.js](../src/motion.js) applies it, in this order each frame:
+
+| Move | What is added |
+|---|---|
+| Run | Speed-driven gait with pelvic list, stance locks, world-locked standing boots that step round one at a time, chest counter-rotation that lags the pelvis, spring overlap on chest, head and forearms, and whole-column lean from measured acceleration |
+| Sprint | Stride warping: step length follows ground speed this frame while cadence catches up, and opens by 9.5% at full sprint |
+| Jump | Tap `Space`. Crouch, knee drive, tuck, reach, then a spring-damped landing. Gravity falls to 40% near the top. Holding `Space` past 0.18 s takes off instead |
+| Tricks | A wall kick warps the pilot to 0.47 m from the contact plane over 0.1 s. The surface normal tilts the torso and aims the palms, and arm IK places them |
+| Fight | Move changes are inertialized. Hips, ribs and shoulder peak in turn before contact at phase .48. The lunge is timed to the contact frame and IK puts the fist on the hit point |
+
+Street opponents hit by heavy blows run the [active ragdoll](../src/ragdoll41.js): 15 particles with rigid links, whose muscle springs pull toward the current clip. Survivors blend back to their feet. Knockouts lose tone and settle on the street. [body41](../test/body41.mjs) and [response](../test/response.mjs) tests cover this layer.
 
 ## Local verification
 

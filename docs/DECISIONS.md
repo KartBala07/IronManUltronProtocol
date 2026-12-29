@@ -52,6 +52,10 @@ Test that residents differ, that calm acts appear and vanish, that a low pass
 draws gawkers and pointers, and that `reset()` reproduces the opening poses —
 see [crowd tests](../test/crowd37.mjs) and [crowd](../test/crowd.mjs).
 
+## Add physics after the clip, never instead of it
+
+Lean, overlap and inertialization are offsets over whichever clip is playing, so an action can still be interrupted on any frame. Pelvis offsets go in before the leg solve, which keeps planted boots exact. Hand contacts go in after everything that moves the torso. Yield the lean and stride warp during a hard cut: the pelvis is already shifting toward its support, and stacking the two drags the boot. Compare foot slip at several refresh rates with [pivot](../test/pivot.mjs).
+
 ## Measure the cost of a change
 
 At 60 Hz a frame has about 16.7 ms for all work. The building scheduler reduces its work allowance after expensive hits. Refinement checks elapsed time between batches of work, so one expensive operation can still overrun a frame.

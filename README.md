@@ -22,7 +22,7 @@ A single-player, third-person action-adventure boss campaign starring Iron Man a
 - **Parry & slow-motion counter:** tap `K` just before an attack connects (`K` held guards). A perfect guard triggers the **PARRY** flash, brief slow motion, bonus stagger and damage.
 - **Repulsors:** `LMB` palm pulses, hold `RMB` for twin beams. The reticle ray hits Ultron and drones directly; lasers are stronger against drones, pulses stronger against the boss.
 - **Unibeam finisher:** press `F` when prompted.
-- **Dodge & movement:** `WASD`, `Shift` sprint/boost, `L` evade/roll, `Space` lift off, `C` descend, `E` dive, `Q` shockwave, `X` fracture, `V` vault.
+- **Dodge & movement:** `WASD`, `Shift` sprint/boost, `L` evade/roll, `Space` jump (hold to lift off), `C` descend, `E` dive, `Q` shockwave, `X` fracture, `V` vault.
 - **Telegraphed boss attacks:** ground slam shockwaves (jump/flight avoids them), sweep, dash strike, orb volleys and the phase-three nova rings. Every telegraph is shown on the floor in red.
 - **Destructible environment:** shockwaves and high-speed flight break the city. Flying into a building at **24 m/s (~86 km/h) or faster** punches a ragged breach: the struck storey shears, floors above collapse, glass shatters and settles, steel beam ends sag from the torn slab edge and concrete dust billows outward. Slower contacts just scrape.
 - **Suit hangar:** 27 armors, starting with the iconic red-and-gold **Iron Man** default suit, plus **War Machine**, **Vector**, **Atlas** and the rest of the AEGIS fleet. Every armor keeps its own flight balance, damage and visual palette.

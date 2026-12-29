@@ -1,5 +1,6 @@
 import {patrolKit} from './people21.js'
 import * as T from 'three'
+import {makeRagdoll} from './ragdoll41.js'
 
 const V=T.Vector3, UP=new V(0,1,0), DOWN=new V(0,-1,0)
 const {PI,sin,cos,max,min,abs,exp}=Math
@@ -257,6 +258,10 @@ function animate(e,t,dt){
  const {root,body,hips,chest,head,arms,legs,scale,jet}=e.rig
  const {state,age,seed}=e
  const wave=sin(t*3.1+seed), gait=e.gait
+ // The clips drive knees and elbows about one axis. Clear the twist that a
+ // ragdoll may have left on the others.
+ for(const {calf} of legs)calf.rotation.set(0,0,0)
+ for(const {elbow} of arms)elbow.rotation.set(0,0,0)
  const dead=state==='fall', hurt=state==='stun'
  const draw=state==='draw', contact=state==='strike', back=state==='recover'&&e.kind!=='landing'
  const cast=state==='charge'||state==='cast'
@@ -279,13 +284,16 @@ function animate(e,t,dt){
  const isSwing=e.swing
  const hammer=e.kind==='smash'
  const turn=hammer?-.17*wind:.93*wind*isSwing-.74*strike*isSwing
+ // Hips open ahead of the ribs, and the ribs ahead of the fist.
+ const lead=contact?smooth(u*4.1):strike,drive=hammer?0:.93*(contact?1-smooth(u*4.1):wind)*isSwing-.74*lead*isSwing
+ const whip=contact?smooth((u-.05)*2.7):strike
  root.position.copy(e.p);root.rotation.y=e.face
  root.scale.setScalar(scale*(dead?1-smooth((age-2.6)/.63):1))
  const hopOffset=jet?.055*sin(t*3.7+seed):0
  const base=.878-.086*run+.032*run*cos(gait*2)-.123*wind-.094*strike-.092*stagger+.012*wave-.158*plant
  // Fold at the pelvis while the upper body recoils, then settle onto the back.
  hips.position.set(.038*run*sin(gait),base*(1-drop)+drop*.184+hopOffset,.217*strike-.071*wind)
- hips.rotation.set(-1.39*drop,-.112*run*sin(gait)+turn*.4+e.fallYaw*drop,.26*drop*e.flank+.03*wave,'YXZ')
+ hips.rotation.set(-1.39*drop,-.112*run*sin(gait)+drive*.48+e.fallYaw*drop,.26*drop*e.flank+.03*wave,'YXZ')
  chest.rotation.set(.086+.22*run-(hammer?.47:.19)*wind+(hammer?.59:.22)*strike+.34*hop+.055*wave+.34*plant+.24*wall,
     .235*run*sin(gait)+turn*.7-.22*shoot+.25*guard,
     .08*run*sin(gait)+.15*strike*isSwing,'YXZ')
@@ -352,7 +360,7 @@ function animate(e,t,dt){
  }
  for(const {s,arm,elbow,fist} of arms){
   const active=s===isSwing||hammer
-  const straight=active?strike:0
+  const straight=active?whip:0
   const drawArm=active?wind:0
   const lift=shoot*(s===1?1:.56)
   arm.rotation.set(
@@ -408,6 +416,8 @@ function animate(e,t,dt){
  }
  body.material.emissive.setHex(e.flash>0?0xffab7e:cast||draw?0xff3814:0x000000)
  body.material.emissiveIntensity=e.flash>0?e.flash*5:.066*u
+ // Physics takes the rig last. On a knockout it keeps it.
+ e.ragdoll?.update(dt,e.floor)
  root.updateMatrixWorld(true)
 }
 
@@ -592,8 +602,9 @@ export function makeIncidents({scene,camera,fx,land,trace,sound,notify,hurt,alar
   const e=Object.assign(a,{p,vel:new V(),kick:new V(),aim:new V(),face:Math.atan2(hero.x-p.x,hero.z-p.z),
    maxHP,hp:maxHP,pitch:0,h:rig.scale*1.12,flank:index%2===0?1:-1,swing:index%2===0?-1:1,kind:'hook',
    seed:Math.random()*PI*2,air:rig.jet,flash:0,run:0,stride:2,gait:index*1.23,cool:.84+.411*index,poise:0,
-   response:null,fallYaw:0,landing:null,wallAge:1,
+   response:null,ragdoll:rig.ragdoll??=makeRagdoll(rig),fallYaw:0,landing:null,wallAge:1,
    ranged:1.75+index*.394,againstHero:true,contact:false,blocked:0,floor:floor(p),hop:0,think:0,ignore:index%2===0})
+  e.ragdoll.stop()
   enemies.push(e)
   set(e,'watch',.16+.135*index)
   if(wave>1&&rig.elite&&e.p.y-e.floor<.5&&!trace(offset(p,1.9),UP,6,.45)){
@@ -771,6 +782,13 @@ export function makeIncidents({scene,camera,fx,land,trace,sound,notify,hurt,alar
    e.marker.visible=false
   }
   if(dealt>0)takeImpact(e,shove,type,point,dealt,flinch)
+  // Hits that take a fighter off balance go to the ragdoll. Light ones keep
+  // the planted heel and the procedural recoil.
+  if(flinch&&(heavy||lift||!e.hp)){
+   const push=shove.clone();push.y=lift?1.1:type==='kick'?.35:.2
+   e.ragdoll.start({velocity:e.vel.clone().add(e.kick),push,point,fatal:!e.hp,
+    power:(!e.hp?5.2:4)/(e.rig.elite?1.3:1),duration:e.duration})
+  }
   if(e.hp>0)fx.flash(offset(e.p,e.h),0xffbd5e,1.135,.19)
   return dealt
  }

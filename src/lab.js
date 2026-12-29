@@ -8,7 +8,7 @@ import {suits} from './suits.js'
 const $=id=>document.getElementById(id)
 const V=T.Vector3,step=1/60,clamp=T.MathUtils.clamp
 const scenes={
-  Ground:[['run','Run'],['sprint','Sprint'],['stop','Sprint and stop'],['curve','Bend run'],['side','Strafe'],['back','Backpedal'],['idle','Idle'],['launch','Lift-off'],['land','Touchdown'],['hard','Kneeling landing'],['skate','Skid landing'],['backroll','Back roll'],['rollRise','Roll into flight'],['takeoff','Runway launch']],
+  Ground:[['run','Run'],['sprint','Sprint'],['stop','Sprint and stop'],['curve','Bend run'],['side','Strafe'],['back','Backpedal'],['idle','Idle'],['jump','Jump'],['launch','Lift-off'],['land','Touchdown'],['hard','Kneeling landing'],['skate','Skid landing'],['backroll','Back roll'],['rollRise','Roll into flight'],['takeoff','Runway launch']],
   Air:[['hover','Hover'],['flight','Cruise'],['boost','Afterburner'],['drift','Bank and drift'],['carve','Power turn'],['arrest','Air brake'],['flip','Somersault'],['vault','Back vault'],['roll','Barrel roll'],['dive','Dive'],['ram','Wall brace'],['push','Wall kick'],['corkL','Left corkscrew'],['corkR','Right corkscrew'],['loop','Vertical loop'],['airdrop','Air drop']],
   Combat:[['airCombo','Air intercept'],['knee','Knee and rebound'],['combo','Jab / cross / kick'],['punch','Jab'],['cross','Cross'],['kick','Kick'],['uppercut','Uppercut'],['block','Guard'],['parry','Counter'],['dodge','Evade'],['hurt','Hit reaction'],['ko','Knockdown']],
   Systems:[['assembly','Suit up'],['pulse','Alternating palms'],['beam','Twin beam'],['chest','Core burst'],['salvo','Salvo'],['flame','Flame jets'],['sweep','Solar sweep'],['shock','Shock wave'],['fracture','Fracture'],['slam','Ground slam'],['carry','Lift and throw']]
@@ -82,6 +82,14 @@ async function start(){
     }
     loc.y=fly?.74:0
     if(mode==='assembly'){state.showcase=true;state.assembly=Math.max(0,t);loc.y=.015}
+    if(mode==='jump'){
+      // Constant gravity is close enough here. The game also adds hang time.
+      const a=clamp((t-.3)/.8,0,1),vy=12.2*(1-2*a)
+      state.jumpLoad=t<.3?sm(t,.14,.26):0
+      state.jump=+(a>0&&a<1);state.grounded=!state.jump;state.vy=state.jump?vy:0
+      state.land=t<.3?.4*state.jumpLoad:a<1?0:.62*Math.exp(-6*(t-1.1))
+      loc.y=9.0*a*(1-a)
+    }
     if(mode==='launch'){
       loc.y=.85*sm(t,.29,.56)
       state.chargeLift=sm(t,.174,.29)*(1-sm(t,.289,.31))

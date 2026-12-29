@@ -13,7 +13,7 @@ export function padGuide32(family='xbox',label=''){
  const [a,b,x,y,l,r,lt,rt,back,start,ls,rs]=caps(family,label)
  return [
   ['Left / right stick','Move / steer and aim'],
-  [a+' / '+b,'Lift off, climb or kick off a wall / descend and land'],
+  [a+' / '+b,'Jump, hold to lift off, climb or kick off a wall / descend and land'],
   [r+' / '+ls,'Hold to sprint or boost / hold to drift'],
   ['Forward + '+r,'Launch from the tower runway'],
   [rt+' / '+lt,'Palm fire / twin beams'],
